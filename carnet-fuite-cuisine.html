@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Carnet fuite cuisine</title>
+<style>
+:root{--bg:#f6f7f9;--fg:#1c2330;--mut:#5b6678;--card:#fff;--bd:#cfd6e0;--ac:#1f5fae;--ok:#1d7a46;--warn:#b25b00;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#12161d;--fg:#e8ecf2;--mut:#98a3b5;--card:#1b212b;--bd:#344052;--ac:#6aa5ee;--ok:#5cc58a;--warn:#e8a458;--bad:#f2867f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.45 system-ui,sans-serif;padding:0 0 80px}
+header{padding:12px 16px;border-bottom:1px solid var(--bd);background:var(--card);position:sticky;top:0;z-index:5}
+h1{font-size:19px;margin:0}
+#status{font-size:13px;color:var(--mut)}
+nav{display:flex;gap:6px;overflow-x:auto;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--bd);position:sticky;top:58px;z-index:4}
+nav button{flex:0 0 auto;min-height:44px;padding:0 14px;border:1px solid var(--bd);background:var(--bg);color:var(--fg);border-radius:10px;font-size:16px}
+nav button.on{background:var(--ac);color:#fff;border-color:var(--ac)}
+main{padding:12px 16px;max-width:720px;margin:0 auto}
+section.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin:0 0 14px}
+h2{font-size:18px;margin:0 0 8px}
+h3{font-size:16px;margin:12px 0 4px}
+label{display:block;margin:10px 0 3px;font-weight:600;font-size:15px}
+input,select,textarea{width:100%;min-height:46px;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:8px 10px}
+textarea{min-height:90px}
+button.act{min-height:50px;width:100%;margin-top:12px;border:0;border-radius:10px;background:var(--ac);color:#fff;font-size:17px;font-weight:600}
+button.act:disabled{opacity:.4}
+button.sec{min-height:44px;border:1px solid var(--bd);background:var(--bg);color:var(--fg);border-radius:8px;padding:0 12px;font-size:15px}
+.chk{display:flex;gap:10px;align-items:flex-start;margin:8px 0;font-weight:400}
+.chk input{width:26px;min-height:26px;flex:0 0 26px;margin-top:2px}
+.mut{color:var(--mut);font-size:14px}
+.note{border-left:4px solid var(--warn);padding:6px 10px;margin:8px 0;background:var(--bg);font-size:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ev{border-top:1px solid var(--bd);padding:8px 0;font-size:14px}
+.ev pre{white-space:pre-wrap;word-break:break-word;margin:4px 0;font:13px/1.4 ui-monospace,monospace}
+.tag{display:inline-block;font-size:12px;padding:1px 7px;border-radius:9px;border:1px solid var(--bd);margin-right:4px}
+.s-ok{color:var(--ok)}.s-wait{color:var(--warn)}.s-err{color:var(--bad)}
+ul{padding-left:20px;margin:6px 0}
+</style>
+</head>
+<body>
+<header>
+  <h1>Carnet fuite cuisine · E01</h1>
+  <div id="status"></div>
+</header>
+<nav id="nav"></nav>
+<main id="main"></main>
+
+<script>
+'use strict';
+/* ====== Constantes ====== */
+const EXP = 'E01';
+const EXP_TITLE = "Conduite d'alimentation du robinet Est (circuit d'irrigation → sortie Ouest)";
+const SCHEMA = 1;
+const TABS = [['O','Observation'],['H','Hypothèse'],['E','Expérience'],['R','Résultats'],['I','Interprétation'],['C','Conclusion'],['J','Journal'],['S','Réglages']];
+const PRE = [
+  "Les deux dédoubleurs qui fuient au collet sont isolés par leurs vannes (vérifié), ou réparés",
+  "Circuit monté : robinet Est → tuyaux d'irrigation muraux → sortie Ouest, sortie dans des seaux",
+  "Trop-plein des seaux dirigé vers une évacuation Ouest jamais impliquée dans les épisodes connus",
+  "Le sol de la terrasse ne sera pas mouillé (aucun écoulement à terre)",
+  "État initial du plafond décrit et photographié (photos dans la galerie du téléphone)",
+  "Météo du moment notée ; aucun autre usage d'eau volontaire pendant l'essai",
+  "Index initial du compteur relevé",
+  "Débit mesuré (seau de 10 L chronométré) ou estimation notée comme telle"
+];
+
+/* ====== Temps (Asia/Taipei, UTC+08:00, pas d'heure d'été) ====== */
+function nowTW(d){ d = d || new Date(); return new Date(d.getTime()+8*3600e3).toISOString().replace(/\.\d+Z$/,'+08:00'); }
+function parseTW(s){ return new Date(s); }
+function fmt(s){ return s ? s.replace('T',' ').replace('+08:00',' (TW)') : ''; }
+function uuid(){ return (crypto.randomUUID ? crypto.randomUUID() : 'id-'+Date.now()+'-'+Math.random().toString(16).slice(2)); }
+
+/* ====== IndexedDB ====== */
+let db;
+function openDB(){ return new Promise((res,rej)=>{ const r=indexedDB.open('fuite-cuisine',1);
+  r.onupgradeneeded=()=>{ r.result.createObjectStore('events',{keyPath:'id'}); };
+  r.onsuccess=()=>{ db=r.result; res(); }; r.onerror=()=>rej(r.error); }); }
+function tx(mode){ return db.transaction('events',mode).objectStore('events'); }
+function putEv(ev){ return new Promise((res,rej)=>{ const r=tx('readwrite').put(ev); r.onsuccess=()=>res(); r.onerror=()=>rej(r.error); }); }
+function allEv(){ return new Promise((res,rej)=>{ const r=tx('readonly').getAll(); r.onsuccess=()=>res(r.result.sort((a,b)=>a.ts<b.ts?-1:a.ts>b.ts?1:0)); r.onerror=()=>rej(r.error); }); }
+
+/* ====== Réglages (le jeton reste sur ce téléphone, jamais dans le code) ====== */
+function cfg(){ try{ return JSON.parse(localStorage.getItem('cfg')||'{}'); }catch(e){ return {}; } }
+function setCfg(o){ try{ localStorage.setItem('cfg', JSON.stringify(Object.assign(cfg(),o))); }catch(e){} }
+function reminders(){ const h=cfg().reminders; return (h&&h.length)?h:[2,6,24,48,72]; }
+
+/* ====== Événements (immuables) ====== */
+async function addEvent(section,type,data,extra){
+  const ev = Object.assign({schema_version:SCHEMA,id:uuid(),experiment:EXP,section,type,ts:nowTW(),data,sync:'pending'},extra||{});
+  await putEv(ev); await refresh(); syncAll(); return ev;
+}
+function filePath(ev){ return `experiments/${EXP}/events/${ev.ts.replace(/[:]/g,'-').replace('+','p')}_${ev.type}_${ev.id.slice(0,8)}.json`; }
+function toFile(ev){ const o=Object.assign({},ev); delete o.sync; delete o.sync_error; return JSON.stringify(o,null,2)+'\n'; }
+function b64(s){ return btoa(unescape(encodeURIComponent(s))); }
+
+/* ====== Synchronisation GitHub (un fichier par événement, sans écrasement) ====== */
+let syncing=false;
+async function syncAll(){
+  const c=cfg(); if(!c.token||!c.repo||syncing||!navigator.onLine) return;
+  syncing=true;
+  try{
+    const evs=(await allEv()).filter(e=>e.sync!=='done');
+    for(const ev of evs){
+      try{
+        const r=await fetch(`https://api.github.com/repos/${c.repo}/contents/${filePath(ev)}`,{method:'PUT',
+          headers:{'Authorization':'Bearer '+c.token,'Accept':'application/vnd.github+json','Content-Type':'application/json'},
+          body:JSON.stringify({message:`${EXP} ${ev.type} ${ev.ts}`,content:b64(toFile(ev)),branch:c.branch||'main'})});
+        if(r.ok||r.status===422){ ev.sync='done'; delete ev.sync_error; }   // 422 : fichier déjà présent
+        else { ev.sync='error'; ev.sync_error=r.status+' '+(await r.text()).slice(0,160); }
+      }catch(e){ ev.sync='pending'; ev.sync_error='hors ligne'; break; }
+      await putEv(ev);
+    }
+  } finally { syncing=false; }
+  await refresh(true);
+}
+window.addEventListener('online',syncAll);
+
+/* ====== Rendu ====== */
+let tab='E', events=[];
+const $=(s,r)=> (r||document).querySelector(s);
+function el(tag,attrs,...kids){ const e=document.createElement(tag);
+  for(const k in (attrs||{})){ if(k==='class')e.className=attrs[k]; else if(k.startsWith('on'))e.addEventListener(k.slice(2),attrs[k]); else if(k==='value')e.value=attrs[k]; else if(k==='checked')e.checked=attrs[k]; else e.setAttribute(k,attrs[k]); }
+  kids.flat().forEach(k=>{ if(k==null)return; e.append(k.nodeType?k:document.createTextNode(k)); }); return e; }
+function field(label,input){ return el('div',{},el('label',{},label),input); }
+function inp(id,type,val,ph){ return el('input',{id,type:type||'text',value:val||'',placeholder:ph||''}); }
+function ta(id,ph){ return el('textarea',{id,placeholder:ph||''}); }
+function sel(id,opts){ return el('select',{id},opts.map(o=>el('option',{value:o[0]},o[1]))); }
+const V=id=>{ const e=document.getElementById(id); return e? (e.type==='checkbox'?e.checked:e.value.trim()):''; };
+
+async function refresh(soft){ events=await allEv(); renderStatus(); if(!soft||tab==='J') render(); }
+function renderStatus(){
+  const c=cfg(); const pend=events.filter(e=>e.sync!=='done').length;
+  $('#status').textContent = (c.token&&c.repo ? 'GitHub : '+c.repo : 'GitHub non configuré (enregistrement local seul)')
+    + ' · ' + (pend? pend+' en attente d’envoi' : 'tout envoyé') + ' · ' + (navigator.onLine?'en ligne':'hors ligne');
+}
+function renderNav(){ const n=$('#nav'); n.replaceChildren(...TABS.map(t=>el('button',{class:tab===t[0]?'on':'',onclick:()=>{tab=t[0];render();}},(t[0].length===1&&'OHERIC'.includes(t[0])?t[0]+' · ':'')+t[1]))); }
+function lastStart(){ return [...events].reverse().find(e=>e.type==='essai_demarrage'); }
+function lastStop(){ return [...events].reverse().find(e=>e.type==='essai_arret'); }
+function running(){ const s=lastStart(); if(!s) return false; const p=lastStop(); return !p||p.ts<s.ts; }
+
+function render(){
+  renderNav(); const m=$('#main'); m.replaceChildren();
+  ({O:viewO,H:viewH,E:viewE,R:viewR,I:viewI,C:viewC,J:viewJ,S:viewS})[tab](m);
+  window.scrollTo(0,0);
+}
+
+/* --- O : Observation --- */
+function viewO(m){
+  m.append(el('section',{class:'card'},
+    el('h2',{},'Contexte (base provisoire, non déduite)'),
+    el('div',{class:'note'},'Informations reprises du dossier du 6 déc. 2026. Elles ne sont pas corrigées par déduction ; les incertitudes sont conservées.'),
+    el('ul',{},
+      el('li',{},'Cuisine sous une terrasse d’environ 90 m², réétanchéifiée à l’été 2026.'),
+      el('li',{},'Gouttes aussi après pluies et typhons ; épisodes pouvant durer plusieurs jours ; premier épisode vers le typhon du 18–24 oct. 2025 (avant l’étanchéité de 2026).'),
+      el('li',{},'10 nov. : arrosage au tuyau depuis le robinet Est (eau à terre côté sud-ouest) → grosses gouttes le lendemain, pendant près d’une semaine.'),
+      el('li',{},'24 nov. : deux points de gouttage, environ une goutte toutes les 3 min, sans pluie.'),
+      el('li',{},'Traceur : 16 nov. (évacuation SO) et 20 nov. (évacuation Est), aucune trace verte dans les gouttes ; fluorescence bleue vue le 23 nov., attribuée à des efflorescences (non démontré).'),
+      el('li',{},'Surpresseur électronique sans ballon : démarre quand un débit suffisant est demandé.'))));
+  m.append(el('section',{class:'card'},el('h2',{},'Ajouter une observation'),
+    field('Localisation',inp('o_loc','text','','ex. plafond cuisine, point 1')),
+    field('Météo / conditions',inp('o_meteo','text','','pluie, sec, …')),
+    field('Observation (ce qui est vu, sans interprétation)',ta('o_txt')),
+    el('button',{class:'act',onclick:async()=>{ if(!V('o_txt')) return alert('Observation vide.');
+      await addEvent('O','observation',{localisation:V('o_loc'),meteo:V('o_meteo'),texte:V('o_txt')}); }},'Enregistrer')));
+}
+
+/* --- H : Hypothèse --- */
+function viewH(m){
+  m.append(el('section',{class:'card'},el('h2',{},'Hypothèse testée'),
+    el('div',{class:'note'},'Proposition de rédaction à valider par Florian. Elle n’est pas un résultat.'),
+    el('p',{},'H1 : la conduite d’alimentation du robinet Est (enterrée dans la chape, avec ses raccords) fuit lorsqu’elle est parcourue par un débit sous la pression du surpresseur.'),
+    el('h3',{},'Hypothèses alternatives'),
+    el('ul',{},el('li',{},'Infiltration par le revêtement de la terrasse.'),el('li',{},'Fuite de l’évacuation Est.'),el('li',{},'Entrée d’eau par la plateforme du château d’eau ou les conduites verticales.'),el('li',{},'Eau déjà présente dans la dalle ou la chape, qui migre avec retard.')),
+    el('h3',{},'Si H1 est correcte'),el('p',{},'Apparition ou nette augmentation de gouttes ou d’humidité au plafond après l’essai, avec un délai possible de l’ordre d’un jour (déjà observé).'),
+    el('h3',{},'Ce qui l’affaiblirait'),el('p',{},'Plafond inchangé jusqu’à 72 h après un essai valide. Cela n’exclut pas une fuite qui n’apparaîtrait qu’en pression statique.'),
+    el('h3',{},'Facteurs parasites'),
+    el('ul',{},el('li',{},'Gouttage déjà en cours avant l’essai : noter une ligne de base (fréquence) avant de démarrer.'),el('li',{},'Pluie ou typhon pendant la fenêtre d’observation.'),el('li',{},'Humidité résiduelle et efflorescences (papier et efflorescences fluorescent en bleu).'),el('li',{},'Fuites des dédoubleurs, si l’isolement est incomplet.'))));
+}
+
+/* --- E : Expérience --- */
+function viewE(m){
+  const run=running(), s=lastStart();
+  if(run){
+    m.append(el('section',{class:'card'},el('h2',{},'Essai en cours depuis '+fmt(s.ts)),
+      el('p',{},'Prévu : '+(s.data.duree_prevue_min||'?')+' min. Durée écoulée : '+Math.round((Date.now()-parseTW(s.ts))/60000)+' min.'),
+      el('h3',{},'Arrêt de l’essai'),
+      field('Index final du compteur',inp('e_idx_f','text')),
+      field('Volume utilisé (L), si connu',inp('e_vol','text')),
+      field('Volume récupéré dans les seaux (L), si mesuré',inp('e_rec','text')),
+      field('Anomalies sur le circuit',ta('e_anom')),
+      el('button',{class:'act',onclick:async()=>{ await addEvent('E','essai_arret',{index_final:V('e_idx_f'),volume_utilise_L:V('e_vol'),volume_recupere_L:V('e_rec'),anomalies:V('e_anom')}); }},'Arrêter et enregistrer')));
+  } else {
+    const boxes=PRE.map((t,i)=>el('label',{class:'chk'},el('input',{type:'checkbox',id:'pre'+i,onchange:upd}),el('span',{},t)));
+    m.append(el('section',{class:'card'},el('h2',{},EXP_TITLE),
+      el('div',{class:'note'},'Ce test sollicite la conduite en écoulement. Il n’est pas un essai de tenue en pression statique : une absence de gouttes n’exclut pas une fuite qui n’apparaîtrait qu’à l’arrêt.'),
+      el('h3',{},'Contrôles obligatoires'),boxes,
+      field('Dérogation (si un contrôle n’est pas fait : dire lequel et pourquoi)',ta('e_derog'))));
+    m.append(el('section',{class:'card'},el('h2',{},'Mesure du débit'),
+      el('div',{class:'row'},field('Volume du seau (L)',inp('e_bucket','number','10')),field('Temps de remplissage (s)',inp('e_secs','number','','chrono'))),
+      el('div',{id:'e_flow',class:'mut'},'Débit calculé : —')));
+    m.append(el('section',{class:'card'},el('h2',{},'Démarrage'),
+      field('Index initial du compteur',inp('e_idx_i','text')),
+      field('Heure de démarrage du surpresseur (si observée)',inp('e_pump','text','','ex. 14:32, ou « non observé »')),
+      field('Durée prévue (min)',inp('e_dur','number','30')),
+      field('État initial du plafond et gouttage de base (fréquence)',ta('e_init')),
+      field('Météo',inp('e_meteo','text')),
+      el('button',{class:'act',id:'e_go',onclick:startTest},'Démarrer l’essai (heure automatique)')));
+    ['e_bucket','e_secs'].forEach(i=>document.getElementById(i).addEventListener('input',flow)); upd();
+  }
+}
+function flow(){ const v=parseFloat(V('e_bucket')),s=parseFloat(V('e_secs')); $('#e_flow').textContent = (v>0&&s>0)? 'Débit calculé : '+(v/s*60).toFixed(2)+' L/min' : 'Débit calculé : —'; }
+function upd(){ const all=PRE.every((_,i)=>document.getElementById('pre'+i)?.checked); const d=document.getElementById('e_derog'); const go=document.getElementById('e_go');
+  if(go) go.disabled=!(all|| (d&&d.value.trim().length>5)); if(d&&!d._b){ d._b=1; d.addEventListener('input',upd); } }
+async function startTest(){
+  const checks=PRE.map((t,i)=>({controle:t,fait:!!document.getElementById('pre'+i).checked}));
+  const v=parseFloat(V('e_bucket')),s=parseFloat(V('e_secs'));
+  await addEvent('E','essai_demarrage',{controles:checks,derogation:V('e_derog')||null,
+    debit_Lmin:(v>0&&s>0)?+(v/s*60).toFixed(2):null,seau_L:v||null,remplissage_s:s||null,
+    index_initial:V('e_idx_i'),surpresseur_demarrage:V('e_pump'),duree_prevue_min:parseInt(V('e_dur'))||null,
+    etat_initial_plafond:V('e_init'),meteo:V('e_meteo')});
+  tab='R'; render();
+}
+
+/* --- R : Résultats --- */
+function viewR(m){
+  const s=lastStart();
+  if(s){ const t0=parseTW(s.ts);
+    m.append(el('section',{class:'card'},el('h2',{},'Relevés différés (depuis '+fmt(s.ts)+')'),
+      el('ul',{},reminders().map(h=>{ const due=new Date(t0.getTime()+h*3600e3); const late=due<new Date();
+        return el('li',{class:late?'s-wait':''},h+' h → '+fmt(nowTW(due))+(late?' (échéance passée ou atteinte)':'')); })),
+      el('div',{class:'mut'},'Les échéances sont modifiables dans Réglages. L’humidité ne disparaît pas forcément en 72 h : continuer au-delà si besoin.')));
+  }
+  m.append(el('section',{class:'card'},el('h2',{},'Saisie rapide'),
+    field('Heure (modifiable)',inp('r_ts','text',nowTW())),
+    field('Observation',ta('r_txt')),
+    el('div',{class:'row'},
+      field('Humidité',sel('r_hum',[['','—'],['sec','sec'],['legere','légèrement humide'],['humide','humide'],['trempe','trempé']])),
+      field('Gouttes',sel('r_dr',[['','—'],['non','non'],['oui','oui'],['incertain','incertain']]))),
+    el('div',{class:'row'},
+      field('Fréquence des gouttes',inp('r_fr','text','','ex. 1 / 3 min')),
+      field('Fluorescence',sel('r_fl',[['','—'],['aucune','aucune'],['verte','verte'],['bleue','bleue'],['jaune','jaunâtre'],['autre','autre']]))),
+    el('label',{class:'chk'},el('input',{type:'checkbox',id:'r_ph'}),el('span',{},'Photo prise (reste dans la galerie du téléphone)')),
+    field('Commentaire libre',ta('r_com')),
+    el('button',{class:'act',onclick:async()=>{
+      if(!V('r_txt')&&!V('r_hum')&&!V('r_dr')&&!V('r_com')) return alert('Rien à enregistrer.');
+      const ts=V('r_ts'); await addEvent('R','resultat',{heure_releve:ts,observation:V('r_txt'),humidite:V('r_hum'),gouttes:V('r_dr'),frequence:V('r_fr'),fluorescence:V('r_fl'),photo_prise:V('r_ph'),commentaire:V('r_com')}); alert('Enregistré.'); }},'Enregistrer le relevé')));
+}
+
+/* --- I : Interprétation --- */
+function viewI(m){
+  m.append(el('section',{class:'card'},el('h2',{},'Interprétation (séparée des résultats bruts)'),
+    field('Ce que les résultats soutiennent',ta('i_sup')),field('Ce qu’ils affaiblissent',ta('i_aff')),
+    field('Explications alternatives',ta('i_alt')),field('Limites de détection',ta('i_lim')),field('Incertitudes',ta('i_inc')),
+    el('button',{class:'act',onclick:async()=>{ await addEvent('I','interpretation',{soutient:V('i_sup'),affaiblit:V('i_aff'),alternatives:V('i_alt'),limites_detection:V('i_lim'),incertitudes:V('i_inc')}); alert('Enregistré.'); }},'Enregistrer')));
+}
+
+/* --- C : Conclusion --- */
+function viewC(m){
+  m.append(el('section',{class:'card'},el('h2',{},'Conclusion'),
+    field('Verdict',sel('c_v',[['','—'],['soutenue','Hypothèse soutenue'],['affaiblie','Hypothèse affaiblie'],['non_concluant','Résultat non concluant'],['invalide','Test invalide ou perturbé']])),
+    field('Limites de ce que l’expérience permet d’affirmer (obligatoire)',ta('c_lim')),
+    el('button',{class:'act',onclick:async()=>{ if(!V('c_v')||V('c_lim').length<5) return alert('Verdict et limites obligatoires.'); await addEvent('C','conclusion',{verdict:V('c_v'),limites:V('c_lim')}); alert('Enregistré.'); }},'Enregistrer')));
+}
+
+/* --- J : Journal --- */
+function viewJ(m){
+  m.append(el('section',{class:'card'},el('h2',{},'Journal ('+events.length+')'),
+    el('div',{class:'row'},el('button',{class:'sec',onclick:()=>dl('journal-'+EXP+'.json',JSON.stringify(events.map(e=>JSON.parse(toFile(e))),null,2),'application/json')},'Exporter JSON'),
+      el('button',{class:'sec',onclick:()=>dl('journal-'+EXP+'.md',toMd(),'text/markdown')},'Exporter Markdown')),
+    el('button',{class:'sec',style:'margin-top:8px;width:100%',onclick:()=>{ events.forEach(e=>{ if(e.sync==='error'){e.sync='pending';putEv(e);} }); syncAll(); }},'Réessayer l’envoi'),
+    ...[...events].reverse().map(e=>el('div',{class:'ev'},
+      el('span',{class:'tag'},e.section),el('b',{},e.type),' ',el('span',{class:'mut'},fmt(e.ts)),' ',
+      el('span',{class:e.sync==='done'?'s-ok':e.sync==='error'?'s-err':'s-wait'},e.sync==='done'?'envoyé':e.sync==='error'?'erreur':'en attente'),
+      el('pre',{},JSON.stringify(e.data,null,1)),
+      e.sync_error?el('div',{class:'s-err mut'},e.sync_error):null,
+      e.type!=='correction'?el('button',{class:'sec',onclick:()=>correct(e)},'Corriger (nouvelle entrée)'):null))));
+}
+async function correct(e){ const t=prompt('Texte de la correction (l’original est conservé) :'); if(!t) return; const r=prompt('Motif :')||'';
+  await addEvent(e.section,'correction',{cible:e.id,cible_type:e.type,correction:t,motif:r}); }
+function dl(name,txt,type){ const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([txt],{type})); a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),2000); }
+function toMd(){ let s=`# ${EXP} — ${EXP_TITLE}\n\nExport du ${nowTW()}\n\n`;
+  events.forEach(e=>{ s+=`## ${fmt(e.ts)} — [${e.section}] ${e.type}\n\n`; Object.entries(e.data).forEach(([k,v])=>{ if(v===''||v==null) return; s+=`- **${k}** : ${typeof v==='object'?JSON.stringify(v):v}\n`; }); s+='\n'; }); return s; }
+
+/* --- S : Réglages --- */
+function viewS(m){
+  const c=cfg();
+  m.append(el('section',{class:'card'},el('h2',{},'Envoi GitHub'),
+    el('div',{class:'note'},'Le jeton reste dans ce navigateur. Utilise un jeton « fine-grained » limité au seul dépôt de données (Contents : lecture/écriture), avec une date d’expiration. Révoque-le à la fin du projet. Les photos ne sont pas envoyées.'),
+    field('Dépôt (propriétaire/nom)',el('input',{id:'s_repo',value:c.repo||'',placeholder:'ton-compte/nom-du-depot-prive',autocapitalize:'none'})),
+    field('Branche',el('input',{id:'s_br',value:c.branch||'main'})),
+    field('Jeton',el('input',{id:'s_tok',type:'password',value:c.token||'',autocomplete:'off'})),
+    field('Échéances des relevés (heures, séparées par des virgules)',el('input',{id:'s_rem',value:reminders().join(',')})),
+    el('button',{class:'act',onclick:()=>{ setCfg({repo:V('s_repo'),branch:V('s_br')||'main',token:V('s_tok'),reminders:V('s_rem').split(',').map(x=>parseFloat(x)).filter(x=>x>0)}); renderStatus(); syncAll(); alert('Réglages enregistrés.'); }},'Enregistrer'),
+    el('button',{class:'sec',style:'margin-top:8px;width:100%',onclick:async()=>{ const c=cfg(); if(!c.token||!c.repo) return alert('Enregistre d’abord les réglages.');
+      try{ const r=await fetch('https://api.github.com/repos/'+c.repo,{headers:{'Authorization':'Bearer '+c.token}}); const j=await r.json();
+        alert(r.ok? ('Accès OK. Dépôt '+(j.private?'privé':'PUBLIC — attention')+(j.permissions&&!j.permissions.push?' mais SANS droit d’écriture':'')) : 'Erreur '+r.status+' : '+(j.message||'')); }catch(e){ alert('Réseau indisponible.'); } }},'Tester l’accès'),
+    el('button',{class:'sec',style:'margin-top:8px;width:100%',onclick:()=>{ setCfg({token:''}); render(); }},'Effacer le jeton de ce téléphone')));
+}
+
+/* ====== Démarrage ====== */
+openDB().then(async()=>{ await refresh(); syncAll(); }).catch(e=>{ document.body.prepend('Erreur de stockage local : '+e); });
+</script>
+</body>
+</html>
